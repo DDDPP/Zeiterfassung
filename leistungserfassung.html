@@ -680,7 +680,8 @@ async function pruefeAktuelleRunde(){
     const res = await fetch(WEBHOOK_BASE + '?action=leistung_offene_runde&mitarbeiter=' + encodeURIComponent(name) + '&token=' + encodeURIComponent(TOKEN));
     const data = await res.json();
     if(aktuellerMA !== name || aktuelleRunde) return;
-    if(data.status === 'ok' && data.runde){
+    // Eine offene Runde ohne brauchbare Startzeit ist ein Datenfehler im Sheet: nicht als laufende Leistung anzeigen
+    if(data.status === 'ok' && data.runde && zeitOk(data.runde.start)){
       aktuelleRunde = { id: data.runde.id, mitarbeiter: name, kategorie: data.runde.kategorie, projekt: data.runde.projekt, unterkategorie: data.runde.unterkategorie || '', start: data.runde.start };
       speichereLokaleRunde(aktuelleRunde);
       zeigeRunde();
@@ -878,7 +879,16 @@ async function ladeRundenHeute(){
   }catch(e){ console.warn('Tagesübersicht konnte nicht geladen werden:', e); }
 }
 
+// Eine Zeit gilt als „fehlt", wenn sie leer oder ungültig ist, auf den 01.01.1970 zeigt (Null-Wert)
+// oder nur aus einer Uhrzeit ohne Datum besteht (Sheets macht daraus den 30.12.1899).
+function zeitOk(iso){
+  if(iso === '' || iso === null || iso === undefined) return false;
+  const d = new Date(iso);
+  return !isNaN(d.getTime()) && d.getFullYear() >= 2000;
+}
+
 function formatUhrzeit(iso){
+  if(!zeitOk(iso)) return '–';
   const d = new Date(iso);
   return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
 }
@@ -888,7 +898,10 @@ function renderRundenHeute(runden){
   const liste = document.getElementById('heuteListe');
   if(!runden.length){ liste.innerHTML = ''; card.style.display = 'none'; return; }
   card.style.display = '';
-  liste.innerHTML = runden.map(r => `
+  liste.innerHTML = runden.map(r => {
+    const zeitFehlt = !zeitOk(r.start) || !zeitOk(r.ende);
+    const dauerZahl = (r.dauerMin === '' || r.dauerMin === null || r.dauerMin === undefined) ? NaN : Number(r.dauerMin);
+    return `
     <div class="runde-row" onclick="oeffneBearbeiten('${esc(r.id)}')">
       <div>
         <div class="runde-info">${esc(r.kategorie)}</div>
@@ -896,12 +909,14 @@ function renderRundenHeute(runden){
         ${r.was ? `<div class="runde-projekt">„${esc(r.was)}"</div>` : ''}
       </div>
       <div>
-        <div class="runde-dauer">${esc(r.dauerMin)} Min</div>
-        <div class="runde-zeit">${formatUhrzeit(r.start)}–${formatUhrzeit(r.ende)}</div>
+        <div class="runde-dauer">${Number.isFinite(dauerZahl) ? esc(dauerZahl) + ' Min' : '–'}</div>
+        ${zeitFehlt
+          ? `<div class="runde-zeit" style="color:#b45309;font-weight:600">Zeit fehlt – antippen</div>`
+          : `<div class="runde-zeit">${formatUhrzeit(r.start)}–${formatUhrzeit(r.ende)}</div>`}
         ${r.pauseMin ? `<div class="runde-zeit">Pause ${esc(r.pauseMin)} Min</div>` : ''}
       </div>
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
 }
 
 // ── MEHRAUFWAND ─────────────────────────────────────────────────────────────────
@@ -1075,6 +1090,7 @@ function oeffneBearbeiten(id){
 }
 
 function formatZeitInput(iso){
+  if(!zeitOk(iso)) return '';   // fehlende Zeit: Feld bleibt leer, der Mitarbeiter trägt sie nach
   const d = new Date(iso);
   return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
 }
@@ -1111,9 +1127,13 @@ function speichereBearbeitung(){
   let projekt = document.getElementById('editProjekt').value;
   if(projekt === '__new__'){ projekt = document.getElementById('editProjektNeu').value.trim(); merkeNeuesProjekt(projekt); }
 
-  const basisDatum = new Date(bearbeiteteRunde.start);
-  const [hS, mS] = document.getElementById('editStart').value.split(':').map(Number);
-  const [hE, mE] = document.getElementById('editEnde').value.split(':').map(Number);
+  // Fehlt die Startzeit der Leistung, gilt der heutige Tag (die Liste zeigt nur heutige Leistungen)
+  const basisDatum = zeitOk(bearbeiteteRunde.start) ? new Date(bearbeiteteRunde.start) : new Date();
+  const startText = document.getElementById('editStart').value;
+  const endeText = document.getElementById('editEnde').value;
+  if(!startText || !endeText){ showToast('⚠️ Bitte Start und Ende eintragen'); return; }
+  const [hS, mS] = startText.split(':').map(Number);
+  const [hE, mE] = endeText.split(':').map(Number);
   const neuStart = new Date(basisDatum); neuStart.setHours(hS, mS, 0, 0);
   const neuEnde = new Date(basisDatum); neuEnde.setHours(hE, mE, 0, 0);
   if(neuEnde <= neuStart){ showToast('⚠️ Ende muss nach Start liegen'); return; }
