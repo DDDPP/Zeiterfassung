@@ -455,8 +455,8 @@ let busy = false;           // kurze Sperre gegen Doppeltipps
       <div class="card-title" style="color:var(--orange)">⚠️ Alte Leistung noch offen</div>
       <div class="card-sub" id="staleInfo"></div>
       <div class="fgroup">
-        <label class="flabel">Wann war Schluss?</label>
-        <input type="datetime-local" class="finput" id="staleEnde">
+        <label class="flabel" id="staleLabel">Um wie viel Uhr hast du Feierabend gemacht?</label>
+        <input type="time" class="finput" id="staleEnde">
       </div>
       <div class="timer-actions">
         <button class="btn-secondary" style="color:var(--red)" onclick="staleVerwerfen()">🗑 Löschen</button>
@@ -496,8 +496,14 @@ function loescheLokaleRunde(){
 function neueId(){
   return (crypto.randomUUID) ? crypto.randomUUID() : ('id-' + Date.now() + '-' + Math.random().toString(16).slice(2));
 }
+// Veraltet = länger als 12 Std. offen ODER an einem früheren Kalendertag gestartet (Nachtarbeit gibt es nicht –
+// eine Runde von gestern wurde also vergessen und wird beim Öffnen sofort geklärt).
 function istVeraltet(r){
-  return !!r && (Date.now() - new Date(r.start).getTime()) > MAX_RUNDE_MS;
+  if(!r) return false;
+  const start = new Date(r.start);
+  if(isNaN(start.getTime())) return false;
+  if((Date.now() - start.getTime()) > MAX_RUNDE_MS) return true;
+  return start.toDateString() !== new Date().toDateString();
 }
 
 // ── PROJEKT-VORAUSWAHL (pro Gerät) ─────────────────────────────────────────────
@@ -1401,10 +1407,9 @@ function zeigeVeraltet(){
   const start = new Date(r.start);
   document.getElementById('staleInfo').textContent =
     r.kategorie + (r.projekt ? ' · ' + projektAnzeige(r.projekt, r.unterkategorie) : '') + ' – gestartet am ' +
-    start.toLocaleDateString('de-DE') + ' um ' + formatUhrzeit(r.start) + ' Uhr und nie beendet.';
+    start.toLocaleDateString('de-DE') + ' um ' + formatUhrzeit(r.start) + ' Uhr und nie beendet. Das Ende wird für diesen Tag gespeichert.';
+  document.getElementById('staleLabel').textContent = 'Um wie viel Uhr hast du am ' + start.toLocaleDateString('de-DE') + ' Feierabend gemacht?';
   const feld = document.getElementById('staleEnde');
-  feld.min = lokalInput(start);
-  feld.max = lokalInput(new Date());
   feld.value = '';
   document.getElementById('staleCard').style.display = '';
 }
@@ -1418,13 +1423,12 @@ function beendeAlteRunde(){
 }
 function staleSpeichern(){
   if(!aktuelleRunde) return;
-  const wert = document.getElementById('staleEnde').value;
-  if(!wert){ showToast('⚠️ Bitte eintragen, wann Schluss war'); return; }
+  const wert = document.getElementById('staleEnde').value;   // nur Uhrzeit "HH:MM" – der Tag ist der Starttag
+  if(!/^\d{2}:\d{2}$/.test(wert)){ showToast('⚠️ Bitte die Uhrzeit eintragen'); return; }
   const start = new Date(aktuelleRunde.start);
-  const ende = new Date(wert);
-  if(isNaN(ende.getTime()) || ende <= start){ showToast('⚠️ Ende muss nach dem Start liegen'); return; }
+  const ende = new Date(start.getFullYear(), start.getMonth(), start.getDate(), Number(wert.slice(0,2)), Number(wert.slice(3,5)), 0, 0);
+  if(isNaN(ende.getTime()) || ende <= start){ showToast('⚠️ Das Ende muss nach dem Start (' + formatUhrzeit(aktuelleRunde.start) + ' Uhr) am selben Tag liegen'); return; }
   if(ende > new Date()){ showToast('⚠️ Ende darf nicht in der Zukunft liegen'); return; }
-  if(ende - start > 16 * 3600 * 1000){ showToast('⚠️ Mehr als 16 Std. nach dem Start – bitte prüfen'); return; }
   if(!sperre()) return;
   enqueue({ type:'leistung_update', token: TOKEN, id: aktuelleRunde.id, kategorie: aktuelleRunde.kategorie, projekt: aktuelleRunde.projekt || '', unterkategorie: aktuelleRunde.unterkategorie, startZeit: aktuelleRunde.start, endZeit: ende.toISOString() });
   beendeAlteRunde();
